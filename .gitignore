@@ -6,6 +6,8 @@ iaq_baseline.txt
 rotation.txt
 log.csv
 log.csv.old
+crash.txt
+wifi_reset.cnt
 
 # Systemdateien
 __pycache__/
