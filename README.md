@@ -2,7 +2,7 @@
 
 Indoor environment monitor built on a **Raspberry Pi Pico W** and the **Pimoroni Pico Enviro+ Pack**, written in MicroPython.
 
-It measures temperature, humidity, air pressure, gas resistance, light and sound level, shows the values on the pack's LCD and serves a live web dashboard on your home network.
+It measures temperature, humidity, air pressure, gas resistance, light and sound level, shows the values on the pack's LCD and reports them to Home Assistant via MQTT (auto-discovery). A small web dashboard is still available as an option.
 
 *AI-assisted hobby project.*
 
@@ -13,7 +13,8 @@ It measures temperature, humidity, air pressure, gas resistance, light and sound
 - [Installation](#installation)
 - [Controls](#controls)
 - [Calibration](#calibration)
-- [Watchdog](#watchdog)
+- [Home Assistant (MQTT)](#home-assistant-mqtt)
+- [Crash protection and watchdog](#crash-protection-and-watchdog)
 - [Files](#files)
 - [Related project](#related-project)
 - [License](#license)
@@ -24,15 +25,16 @@ It measures temperature, humidity, air pressure, gas resistance, light and sound
 - Screensaver after 2 minutes of inactivity: two cartoon eyes (white ovals, moving pupils) with an outline in the air quality colour; the eyelids show the mood (open, sceptical, angry, sleepy during warm-up), with randomised blinking and the occasional wink; brightness follows the ambient light. The eyes react to sound relative to the room's noise floor: they listen (wide open) to speech or TV, are startled by a clap or a slammed door, and get annoyed by long continuous noise. From 23:00 to 06:00 (local time) they fall asleep (lids nearly closed, gentle breathing, a rising "z Z Z") at a fixed low brightness; a loud bang makes one eye open briefly. Optional eyebrows and mouth (`EYES_FACE`) follow the same moods: a smile with dimples when the air is good, a wavy mouth when startled or annoyed, a tiny "hmm" movement while listening; in the evening the eyes occasionally yawn (from 21:30) or blow a subtle pulsing kiss with small hearts (18:00–23:00, good air, quiet). A wolf whistle (a pure tone with a rising/falling pitch, detected on the Pico itself) turns the pupils into pulsing hearts with a kissing mouth and floating hearts for a few seconds; steady beeps (microwave, smoke alarm) are ignored. The white of the eyes follows the sun: bright white during the day, a dimmed warm white from shortly before sunset (at the latest 20:00), the lowest still visible level from 22:00, back to warm white at 06:00 and to bright white around sunrise. Sunrise and sunset are calculated locally from `LATITUDE`/`LONGITUDE`; no internet or Home Assistant needed
 - RGB LED shows the air quality (green / yellow / red) at very low brightness on the data pages; off during warm-up and in the screensaver
 - Wi-Fi switches off at night (00:00–06:00 local time, NTP time with CET/CEST) to match the router's Wi-Fi schedule
-- Web dashboard with live values (updated every 5 s) and 3-hour history charts
-- JSON endpoints `/data` and `/history` for use in other tools, e.g. Home Assistant
+- Home Assistant integration via MQTT discovery: the station registers itself as a device with all sensors, sends its state every 60 s and reports "offline" (last will) when it goes away, e.g. during the night-time Wi-Fi break
+- Optional web dashboard with live values and 3-hour history charts, JSON endpoints `/data` and `/history` (`WEB_ENABLED`, off by default to save RAM)
 - Pressure converted to sea level using the configured altitude
 - Relative air quality (IAQ) from gas resistance, with the baseline stored in flash and a 20-minute warm-up after boot
 - Humidity corrected to the calibrated temperature (Magnus formula)
 - Sound level from the on-board microphone
-- Hourly log file `log.csv` on the Pico (one line per hour: climate averages, noise floor, detected sounds and whistles, free RAM, loop timing), rotated to `log.csv.old` at 24 kB
+- Hourly log file `log.csv` on the Pico (one line per hour: climate averages, noise floor, detected sounds and whistles, free RAM, loop timing, MQTT messages sent / errors), rotated to `log.csv.old` at 24 kB
 - Wi-Fi with automatic reconnect and interface reset after repeated failures
 - System page with memory diagnostics, including the largest free heap block to spot fragmentation
+- Crash protection: an unhandled error is written to `crash.txt` (with time, free RAM and traceback) and the Pico restarts
 - Optional hardware watchdog
 
 **Note on IAQ:** The air quality value is a *relative* score based on the range of gas resistance the sensor has seen recently. It is not Bosch's BSEC IAQ index and does not measure specific gases or CO₂.
@@ -61,20 +63,23 @@ All pin assignments live in [`src/config.py`](src/config.py).
 
 1. Flash [Pimoroni MicroPython](https://github.com/pimoroni/pimoroni-pico) for the Pico W (tested with v1.29.0-2). It provides `picographics`, `pimoroni`, `pimoroni_i2c`, `breakout_bme68x` and `breakout_ltr559`; these libraries are not part of this repository.
 2. Copy everything from the [`src`](src) folder to the root of the Pico (e.g. with Thonny), no subfolders.
-3. On the Pico, rename `secrets_example.py` to `secrets.py` and enter your Wi-Fi credentials:
+3. On the Pico, rename `secrets_example.py` to `secrets.py` and enter your Wi-Fi and MQTT credentials:
 
    ```python
    WIFI_SSID = "YourNetwork"
    WIFI_PASSWORD = "YourPassword"
    WIFI_HOSTNAME = "PicoEnviro"
    WIFI_COUNTRY = "DE"   # your country code
+
+   MQTT_USER = "YourMqttUser"         # Home Assistant user for the Mosquitto broker
+   MQTT_PASSWORD = "YourMqttPassword"
    ```
 
    **Never upload your real `secrets.py` to GitHub.**
-4. Restart the Pico. Wi-Fi starts automatically; the web server starts once connected and the IP address appears on the Wi-Fi page.
+4. In `config.py`, set `MQTT_HOST` to the IP address of your Home Assistant / Mosquitto broker (see [Home Assistant (MQTT)](#home-assistant-mqtt)).
+5. Restart the Pico by unplugging it. Wi-Fi starts automatically, the IP address appears on the Wi-Fi page and the device shows up in Home Assistant.
 
 > **Note:** After a soft reboot (Ctrl+D in Thonny) the Wi-Fi chip sometimes does not start (`Failed to start CYW43`, connect error `EPERM`). `wifi.py` detects this and triggers a hardware reset (`machine.reset()`), at most `WIFI_HARD_RESETS_MAX` times in a row (counter in `wifi_reset.cnt`, cleared after the next successful connection). For manual restarts prefer unplugging the USB cable or `machine.reset()` in the REPL.
-5. Open that IP address in a browser to see the dashboard.
 
 Wi-Fi starts at boot (`WIFI_AUTOSTART = True` in `config.py`) and switches off between `WIFI_OFF_FROM` and `WIFI_OFF_UNTIL`. The time comes via NTP (`NTP_HOSTS`, default `pool.ntp.org`) as soon as Wi-Fi is connected. Without a valid time the schedule does nothing and Wi-Fi stays on. The Wi-Fi page shows the schedule status.
 
@@ -83,7 +88,7 @@ Wi-Fi starts at boot (`WIFI_AUTOSTART = True` in `config.py`) and switches off b
 | Button | Action |
 |---|---|
 | A | single click: switch between data pages and eyes · double click: rotate display 90° (saved across reboots) |
-| B | Wi-Fi and web server on/off, then shows the Wi-Fi page; overrides the night schedule until the next switching time |
+| B | Wi-Fi (and MQTT / web server) on/off, then shows the Wi-Fi page; overrides the night schedule until the next switching time |
 | X | next page (from the eyes: back to the data pages) |
 | Y | previous page (from the eyes: back to the data pages) |
 
@@ -105,9 +110,30 @@ Findings from comparison measurements:
 - The sensor runs on a 3-second interval; recalibrate the temperature offset at the final location.
 - After moving the station, delete `iaq_baseline.txt` on the Pico (with the program stopped) so the air quality baseline starts learning again.
 
-## Watchdog
+## Home Assistant (MQTT)
 
-The watchdog reboots the Pico if the main loop hangs. It is disabled by default (`WDT_TIMEOUT_MS = 0`).
+The station uses [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery): no YAML in Home Assistant is needed. Requirements: the Mosquitto broker add-on and the MQTT integration in Home Assistant, and a Home Assistant user for the Pico (`MQTT_USER` / `MQTT_PASSWORD` in `secrets.py`). `umqtt.simple` is part of the Pimoroni firmware.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MQTT_ENABLED` | `True` | MQTT on/off (off: `mqtt.py` is not loaded) |
+| `MQTT_HOST` / `MQTT_PORT` | `192.168.178.25` / `1883` | broker address (use the IP, not `homeassistant.local`) |
+| `MQTT_NODE_ID` | `pico_enviro` | client ID, topic base and unique IDs; must be unique per device |
+| `MQTT_PUBLISH_MS` | 60 000 | state interval |
+| `MQTT_TIMEOUT_S` | 2 | socket timeout, so a dead broker never freezes the eyes for long |
+| `MQTT_RETRY_MS` / `MQTT_RETRY_MAX_MS` | 15 000 / 300 000 | reconnect back-off, doubling up to the maximum |
+
+Sensors: temperature, humidity, pressure, gas resistance, relative air quality (% and label), illuminance, dew point, vapour pressure deficit; as diagnostics: Wi-Fi signal, uptime, self-test, free memory, largest memory block, Pico temperature. State topic `pico/<node_id>/state`, availability `pico/<node_id>/status`.
+
+During the night-time Wi-Fi break the entities are "unavailable"; Home Assistant does not accept back-dated MQTT values, so the gap stays.
+
+The web dashboard (`WEB_ENABLED = True`) can run alongside MQTT, but on the Pico W this leaves only ~1 kB as the largest free heap block, which led to an out-of-memory crash after two weeks. Keep it off unless you need it (or use a Pico 2 W).
+
+## Crash protection and watchdog
+
+An unhandled error in the main loop is appended to `crash.txt` on the Pico (time, free RAM, full traceback), then the Pico restarts after `CRASH_RESET_DELAY_MS`. This only happens after the program has run for `CRASH_MIN_RUN_S`; an error right at start-up (e.g. sensor missing) stops in the REPL instead of causing a reboot loop. Stopping the program in Thonny does not trigger it. `crash.txt` starts over above `CRASH_FILE_MAX_BYTES`. Download it with Thonny if the station ever restarted unexpectedly.
+
+The watchdog additionally reboots the Pico if the main loop hangs without an error. It is disabled by default (`WDT_TIMEOUT_MS = 0`).
 
 **Keep it disabled while developing with Thonny.** Once started, the watchdog cannot be switched off; stopping the program in Thonny stops feeding it, the Pico resets and Thonny loses the connection. Enable it (e.g. `8000`, maximum 8388 ms on the RP2040) only when the device runs on its own.
 
@@ -116,10 +142,11 @@ The watchdog reboots the Pico if the main loop hangs. It is disabled by default 
 | File | Purpose |
 |---|---|
 | [`main.py`](src/main.py) | Initialisation, button handling, main loop |
-| [`config.py`](src/config.py) | Central settings: pins, intervals, calibration, IAQ, Wi-Fi, watchdog |
+| [`config.py`](src/config.py) | Central settings: pins, intervals, calibration, IAQ, Wi-Fi, MQTT, crash protection, watchdog |
 | [`sensors.py`](src/sensors.py) | Reads BME688, LTR-559 and microphone, applies calibration |
 | [`iaq.py`](src/iaq.py) | Relative air quality from gas resistance (shared with the BME690 project) |
-| [`history.py`](src/history.py) | 3-hour history for the charts |
+| [`mqtt.py`](src/mqtt.py) | Home Assistant via MQTT discovery (`umqtt.simple`), non-blocking reconnect with back-off |
+| [`history.py`](src/history.py) | 3-hour history for the web charts (only with `WEB_ENABLED`) |
 | [`system.py`](src/system.py) | Pico diagnostics: memory, flash, reset cause |
 | [`display.py`](src/display.py) | LCD pages, eyes mode and LED control |
 | [`eyes.py`](src/eyes.py) | Animated eyes screensaver |
@@ -128,13 +155,13 @@ The watchdog reboots the Pico if the main loop hangs. It is disabled by default 
 | [`tone.py`](src/tone.py) | Pure-tone detection for the whistle (zero crossings + autocorrelation, `@micropython.viper`) |
 | [`sun.py`](src/sun.py) | Sunrise/sunset calculation and the time-of-day tint of the eye white |
 | [`hourlog.py`](src/hourlog.py) | Hourly CSV log in flash with size-based rotation |
-| [`web.py`](src/web.py) | Web server, endpoints `/`, `/data` and `/history` |
-| [`index.html`](src/index.html) | Dashboard page; streamed from flash in small chunks to save RAM |
+| [`web.py`](src/web.py) | Web server, endpoints `/`, `/data` and `/history` (only with `WEB_ENABLED`) |
+| [`index.html`](src/index.html) | Dashboard page; streamed from flash in small chunks to save RAM (only with `WEB_ENABLED`) |
 | [`wifi.py`](src/wifi.py) | Wi-Fi state machine with reconnect |
 | [`wifi_schedule.py`](src/wifi_schedule.py) | Night-time Wi-Fi schedule with NTP and CET/CEST (shared with the BME690 project) |
-| [`secrets_example.py`](src/secrets_example.py) | Template for your Wi-Fi credentials |
+| [`secrets_example.py`](src/secrets_example.py) | Template for your Wi-Fi and MQTT credentials |
 
-The station creates `iaq_baseline.txt`, `rotation.txt`, `log.csv` and `log.csv.old` on the Pico by itself; they are not part of this repository.
+The station creates `iaq_baseline.txt`, `rotation.txt`, `log.csv`, `log.csv.old`, `crash.txt` and `wifi_reset.cnt` on the Pico by itself; they are not part of this repository.
 
 ## Related project
 
