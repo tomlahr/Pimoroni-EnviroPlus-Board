@@ -1,6 +1,7 @@
 # main.py
-# Bindet sensors.py, system.py, display.py, wifi.py, history.py und web.py
-# zusammen. Kein time.sleep() fuer Wartezeiten - jede Wartezeit laeuft ueber
+# Bindet sensors.py, system.py, display.py, wifi.py, history.py, web.py und
+# mqtt.py zusammen. web.py/history.py (WEB_ENABLED) und mqtt.py (MQTT_ENABLED)
+# sind per config.py abschaltbar und werden dann gar nicht geladen. Kein time.sleep() fuer Wartezeiten - jede Wartezeit laeuft ueber
 # ticks_ms()-Vergleiche; nur LOOP_SLEEP_MS bremst die Schleife bewusst ab.
 #
 # Speicher-Reihenfolge (Paket 1, 2026-09-23):
@@ -14,7 +15,15 @@
 #
 # Zustand bei Bedarf: build_state() setzt das grosse Zustands-dict nur noch
 # zusammen, wenn das Display neu zeichnet oder eine /data-Anfrage kommt -
-# nicht mehr 100x pro Sekunde auf Vorrat.
+# nicht mehr 100x pro Sekunde auf Vorrat. Fuer MQTT gibt es ein eigenes,
+# kleines dict (mqtt_state), gebaut nur beim Senden (alle 60 s).
+#
+# MQTT (2026-11-19): mqtt.py wird erst NACH load_face() importiert - das
+# Gesicht braucht beim Laden EYES_FACE_MIN_FREE Byte freien Heap.
+#
+# Absturzschutz (2026-12-10): Ein unbehandelter Fehler beendete bisher still
+# das Programm (Absturz 09.12. ~23:23, Display stand, Taster tot). Jetzt landet
+# die Fehlermeldung in crash.txt und der Pico startet neu (siehe Dateiende).
 
 import gc
 import time
@@ -23,6 +32,11 @@ from pimoroni import Button
 
 import config
 import display
+
+
+def _r(value, digits):
+    """Runden fuer MQTT; None bleibt None (HA zeigt dann 'unbekannt')."""
+    return None if value is None else round(value, digits)
 
 
 class Uptime:
@@ -43,6 +57,10 @@ class Uptime:
         if self._ms >= 1000:
             self._s += self._ms // 1000
             self._ms %= 1000
+
+    @property
+    def seconds(self):
+        return self._s
 
     def text(self):
         h, rem = divmod(self._s, 3600)
@@ -115,6 +133,11 @@ class MinMaxTracker:
         return dict(self._data)
 
 
+# Absturzschutz scharf? Erst nach CRASH_MIN_RUN_S Laufzeit (Liste statt bool,
+# damit main() ohne global-Anweisung schreiben kann).
+_armed = [False]
+
+
 def main():
     up = Uptime()
 
@@ -122,19 +145,25 @@ def main():
     scr = display.Display()
     scr.splash("Warte auf Sensoren...")
 
-    # 2. Restliche Module erst jetzt laden - web.py baut beim Import sein HTML.
+    # 2. Restliche Module erst jetzt laden.
     import secrets
     import sensors
     import iaq as iaq_mod
     import system
     import wifi
     import wifi_schedule
-    import history
-    import web
+    if config.WEB_ENABLED:
+        import history
+        import web
     import ears as ears_mod
     import hourlog
     gc.collect()
     scr.load_face()             # Brauen/Mund jetzt laden, solange der Heap noch zusammenhaengt
+    mq = None
+    if config.MQTT_ENABLED:
+        import mqtt as mq       # erst nach dem Gesicht, siehe Kopfkommentar
+        gc.collect()
+        print("MQTT-Modul geladen, RAM frei:", gc.mem_free())
     eye_tone = None
     if getattr(config, "EYES_TONE", False):
         import sun
@@ -154,7 +183,7 @@ def main():
     sched = wifi_schedule.WifiSchedule(config.WIFI_OFF_FROM, config.WIFI_OFF_UNTIL,
                                        config.NTP_HOSTS, config.NTP_RESYNC_MS,
                                        config.NTP_RETRY_MS)
-    server = web.WebServer(config.WEB_PORT)
+    server = web.WebServer(config.WEB_PORT) if config.WEB_ENABLED else None
     ears = ears_mod.Ears()
 
     btn_a = EdgeButton(config.BTN_A)  # Einfachklick Daten <-> Augen, Doppelklick drehen
@@ -164,18 +193,25 @@ def main():
     btn_y = EdgeButton(config.BTN_Y)  # vorige Seite
 
     minmax = MinMaxTracker()
-    hist_buf = history.History(("temp", "humidity", "pressure", "gas_kohm"),
-                                config.HISTORY_LEN, config.HISTORY_INTERVAL_MS)
     trend_keys = ("temp", "humidity", "pressure", "gas_kohm")
-    trends = {
-        k: history.Trend(config.TREND_WINDOW_MS, config.TREND_SAMPLE_INTERVAL_MS)
-        for k in trend_keys
-    }
+    # Verlauf und Trends speisen nur das Web-Dashboard (/history, /data).
+    if server is not None:
+        hist_buf = history.History(trend_keys, config.HISTORY_LEN,
+                                   config.HISTORY_INTERVAL_MS)
+        trends = {
+            k: history.Trend(config.TREND_WINDOW_MS, config.TREND_SAMPLE_INTERVAL_MS)
+            for k in trend_keys
+        }
+    else:
+        hist_buf = None
+        trends = {}
 
     # Statische Systemwerte einmalig ermitteln - aendern sich nicht zur Laufzeit.
     reset_cause = system.reset_cause()
     firmware = system.firmware_info()
     hlog = hourlog.HourLog(config.LOG_FILE, config.LOG_MAX_BYTES, reset_cause)
+    if mq is not None:
+        hlog.mqtt_stats = mq.pop_stats     # Spalten mqtt_ok/mqtt_err
 
     # Abgeleitete Werte: EINMAL pro Sensormessung berechnet, nicht pro
     # Schleifendurchlauf. build_state() und die LED lesen nur noch ab.
@@ -205,12 +241,14 @@ def main():
 
         for key in trend_keys:
             minmax.update(key, w[key])
-            trends[key].maybe_add(now, w[key])
+            if trends:
+                trends[key].maybe_add(now, w[key])
         if lux is not None:
             minmax.update("lux", lux)
         minmax.update("dewpoint", dew)
         minmax.update("vpd_kpa", vpd)
-        hist_buf.maybe_add(now, w)  # History liest nur ihre vier Keys
+        if hist_buf is not None:
+            hist_buf.maybe_add(now, w)  # History liest nur ihre vier Keys
         return True
 
     # Erste echte Messung vor dem Loop, damit der erste Displayaufbau und
@@ -249,7 +287,7 @@ def main():
             "iaq_color": iaq_color,
             "iaq_score": iaq_score,
             "minmax": minmax.as_dict(),
-            "trend": {k: trends[k].delta() for k in trend_keys},
+            "trend": {k: trends[k].delta() for k in trends},
             "uptime": up.text(),
             "wifi": {
                 "connected": net.connected,
@@ -272,6 +310,29 @@ def main():
                 "firmware": firmware,
                 "selftest": selftest.status(),
             },
+        }
+
+    def mqtt_state():
+        """Kleines Zustands-dict fuer MQTT, nur beim Senden gebaut. Schluessel
+        wie mqtt._ENTITIES. Gaswert nur bei stabilem Heizer (wie iaq.update)."""
+        gas_ok = w["heater_stable"] and w["gas_valid"] is not False
+        st_label, _ = selftest.status()
+        return {
+            "temp": _r(w["temp"], 1),
+            "hum": _r(w["humidity"], 1),
+            "pres": _r(w["pressure"], 1),
+            "gas": _r(w["gas_kohm"], 1) if gas_ok else None,
+            "iaq": None if iaq_score is None else round(iaq_score * 100),
+            "iaq_label": iaq_label,
+            "lux": _r(lux, 1),
+            "dew": _r(dew, 1),
+            "vpd": _r(vpd, 2),
+            "rssi": system.wlan_rssi(net.wlan),
+            "uptime": up.seconds,
+            "selftest": st_label,
+            "mem": mem_free,
+            "block": sysstats.block,
+            "cpu_temp": _r(internal_temp, 1),
         }
 
     wdt = machine.WDT(timeout=config.WDT_TIMEOUT_MS) \
@@ -308,9 +369,11 @@ def main():
         if b_pressed:
             # Wirkt auch aus den Augen heraus sofort und zeigt danach die
             # WLAN-Seite - nachts der Eingriff in den Zeitplan.
+            if mq is not None and net.enabled:
+                mq.goodbye()          # "offline" melden, WLAN geht gleich aus
             net.toggle()
             sched.manual()
-            if not net.enabled:
+            if not net.enabled and server is not None:
                 server.stop()
             if scr.eyes_mode:
                 scr.leave_eyes()
@@ -331,28 +394,38 @@ def main():
             force_draw = True
 
         net_event = net.poll()
-        if net_event == "down":
-            server.stop()
-        elif net_event == "up" or (
-                net.connected and server.sock is None
-                and time.ticks_diff(time.ticks_ms(), last_server_try) >= 5000):
-            # Frischer Socket nach (Wieder-)Verbindung oder IP-Wechsel.
-            # Zweite Bedingung: Selbstheilung alle 5 s, falls start() scheiterte.
-            last_server_try = time.ticks_ms()
-            try:
-                server.start()
-            except Exception as error:
-                print("Server-Start fehlgeschlagen:", error)
+        if server is not None:
+            if net_event == "down":
+                server.stop()
+            elif net_event == "up" or (
+                    net.connected and server.sock is None
+                    and time.ticks_diff(time.ticks_ms(), last_server_try) >= 5000):
+                # Frischer Socket nach (Wieder-)Verbindung oder IP-Wechsel.
+                # Zweite Bedingung: Selbstheilung alle 5 s, falls start() scheiterte.
+                last_server_try = time.ticks_ms()
+                try:
+                    server.start()
+                except Exception as error:
+                    print("Server-Start fehlgeschlagen:", error)
+
+        # Linkverlust ("down") erkennt mqtt.poll() selbst ueber net.connected.
+        if mq is not None:
+            mq.poll(net.connected, mqtt_state)
 
         action = sched.update(net.enabled, net.connected)
         if action == "off":
+            if mq is not None:
+                mq.goodbye()          # vor dem Abschalten "offline" melden
             net.disable()
-            server.stop()
+            if server is not None:
+                server.stop()
         elif action == "on":
             net.enable()
 
         now = time.ticks_ms()
         up.tick()
+        if not _armed[0] and up.seconds >= config.CRASH_MIN_RUN_S:
+            _armed[0] = True
         hlog.note_loop(time.ticks_diff(now, last_loop), scr.eyes_mode)
         last_loop = now
 
@@ -415,10 +488,11 @@ def main():
         # LED-Zustand jede Runde pruefen; geschrieben wird nur bei Aenderung.
         scr.set_iaq_led(iaq_color)
 
-        try:
-            server.poll(build_state, hist_buf)
-        except Exception:
-            pass
+        if server is not None:
+            try:
+                server.poll(build_state, hist_buf)
+            except Exception:
+                pass
 
         if scr.eyes_mode:
             if time.ticks_diff(now, last_eyes) >= config.EYES_FRAME_MS:
@@ -433,6 +507,41 @@ def main():
         time.sleep_ms(config.LOOP_SLEEP_MS)
 
 
-main()
+def _crash_log(error):
+    """Fehlermeldung mit Zeitstempel und Aufrufkette an CRASH_FILE haengen.
+    Darf selbst nie scheitern - erst Speicher freiraeumen, dann schreiben."""
+    import sys
+    gc.collect()
+    try:
+        import os
+        try:
+            if os.stat(config.CRASH_FILE)[6] > config.CRASH_FILE_MAX_BYTES:
+                os.remove(config.CRASH_FILE)
+        except OSError:
+            pass
+        try:
+            import wifi_schedule
+            t = wifi_schedule.local_time()
+            stamp = "%04d-%02d-%02d %02d:%02d:%02d" % t[:6]
+        except Exception:
+            stamp = "Uhrzeit unbekannt"
+        with open(config.CRASH_FILE, "a") as f:
+            f.write("=== " + stamp + "  RAM frei " + str(gc.mem_free()) + " B\n")
+            sys.print_exception(error, f)
+    except Exception:
+        pass
+    sys.print_exception(error)          # zusaetzlich in die REPL (Thonny)
 
-# EOF 2026-11-15
+
+try:
+    main()
+except Exception as error:              # KeyboardInterrupt (Thonny Stop) faellt nicht darunter
+    _crash_log(error)
+    # Bewusst Uptime statt ticks_diff: ticks_diff ist nur ~6 Tage eindeutig.
+    if _armed[0]:
+        print("Absturz - Neustart in", config.CRASH_RESET_DELAY_MS // 1000, "s")
+        time.sleep_ms(config.CRASH_RESET_DELAY_MS)
+        machine.reset()
+    print("Fehler kurz nach dem Start - kein automatischer Neustart")
+
+# EOF 2026-12-10

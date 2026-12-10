@@ -27,13 +27,18 @@
 #   augen_pct                  Anteil Augen-Modus (%)
 #   wlan                       WLAN am Zeilenende verbunden (1/0)
 #   pfiff, ton                 erkannte Pfiffe / Tonmessungen (reine Toene, z. B. Piepen)
+#   mqtt_ok, mqtt_err          gesendete MQTT-Zustaende / MQTT-Fehler (Verbinden,
+#                              Senden); leer, wenn MQTT aus ist
+#
+# Spalten geaendert (z. B. 2026-11-19: mqtt_ok/mqtt_err): Beim Start wird die
+# alte log.csv nach log.csv.old verschoben (eine vorhandene .old faellt weg).
 
 import os
 import time
 
 _HEADER = ("ab;n;temp;hum;hpa;lux;iaq;base_lo;base_hi;peak;knall;nacht;"
            "zuhoer_s;genervt_s;ram_min;block_min;mic_ms;loop_max;ruckler;"
-           "augen_pct;wlan;pfiff;ton\n")
+           "augen_pct;wlan;pfiff;ton;mqtt_ok;mqtt_err\n")
 _SLOW_MS = 250
 _START_WAIT_MS = 60000   # so lange auf die Uhrzeit fuer die Startzeile warten
 
@@ -51,6 +56,7 @@ class HourLog:
         self._t_start = time.ticks_ms()
         self._t_boot = self._t_start
         self._start = str(reset_cause)   # Startzeile folgt in tick(), sobald die Uhrzeit da ist
+        self.mqtt_stats = None           # main.py setzt mqtt.pop_stats, wenn MQTT laeuft
         self._clear()
         try:                                # Spalten geaendert: alte Datei nach .old, neu beginnen
             with open(path) as f:
@@ -122,6 +128,11 @@ class HourLog:
     def _write(self, ears, connected):
         kn, wk, ls, an, lo, hi, pk, mic, pf, tn = ears.pop_stats()
         pct = (100 * self._eyes_ms // self._ms) if self._ms else 0
+        if self.mqtt_stats is not None:
+            mq_ok, mq_err = self.mqtt_stats()
+            mq_ok, mq_err = str(mq_ok), str(mq_err)
+        else:
+            mq_ok = mq_err = ""
         row = ";".join((
             self._label, str(self._n),
             self._avg(0, "{:.1f}"), self._avg(1, "{:.0f}"), self._avg(2, "{:.1f}"),
@@ -131,7 +142,7 @@ class HourLog:
             _fmt(None if self._ram is None else self._ram / 1024, "{:.1f}"),
             _fmt(None if self._blk is None else self._blk / 1024, "{:.1f}"),
             str(mic), str(self._loop_max), str(self._slow), str(pct),
-            "1" if connected else "0", str(pf), str(tn))) + "\n"
+            "1" if connected else "0", str(pf), str(tn), mq_ok, mq_err)) + "\n"
         self._clear()
         self._line(row)
 

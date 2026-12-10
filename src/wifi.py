@@ -193,7 +193,7 @@ class WiFi:
                     self._hw_resets = 0
                     _cnt_write(0)
                 self.note = ""
-                print("Webserver: http://" + self._ip)
+                print("WLAN: verbunden, IP", self._ip)
                 return "up"
             if time.ticks_diff(now, self._t_connect) > config.WIFI_RETRY_MS:
                 self._fails += 1
@@ -246,4 +246,4 @@ class WiFi:
     def ssid(self):
         return secrets.WIFI_SSID if self.enabled else None
 
-# EOF 2026-11-16
+# EOF 2026-11-19

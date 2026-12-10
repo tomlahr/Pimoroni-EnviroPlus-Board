@@ -178,10 +178,6 @@ PFIFF_DEBUG = False
 LOG_FILE = "log.csv"         # eine Zeile pro Stunde, siehe hourlog.py
 LOG_MAX_BYTES = 24000        # darueber: log.csv -> log.csv.old (alte .old faellt weg)
 
-# ── Verlauf (Sparklines) ──────────────────────────────────
-HISTORY_LEN = 180            # Punkte; 180 x 60 s = 3 h
-HISTORY_INTERVAL_MS = 60000  # ein Verlaufspunkt pro Minute
-
 # ── Takt-Intervalle (nicht blockierend) ───────────────────
 SENSOR_INTERVAL_MS = 3000    # BME/LTR lesen (Paket 2: 3 s statt 1 s -> weniger Heizerwaerme)
 LOOP_SLEEP_MS = 10           # Bremse pro Schleifendurchlauf - fehlte bisher
@@ -195,11 +191,43 @@ SYSTEM_INTERVAL_MS = 2000    # RAM/Flash-Abfrage (statvfs kostet etwas)
 # Fehlversuch intern eine Garbage Collection aus - deshalb seltener als RAM.
 HEAP_PROBE_INTERVAL_MS = 10000
 IAQ_SAVE_INTERVAL_MS = 300000  # Baseline alle 5 min auf Flash sichern
+
+# ── Dienste ein/aus ───────────────────────────────────────
+# Unabhaengig schaltbar. WLAN und NTP (Zeitplan, Uhrzeit, Augenweiss) laufen
+# auch, wenn beide aus sind.
+# WEB_ENABLED = False: web.py und history.py werden gar nicht geladen (kein
+# Dashboard, kein /data, kein 3-h-Verlauf, keine Trends) - spart RAM.
+# Die Min/Max-Seite im Display bleibt (MinMaxTracker steht in main.py).
+WEB_ENABLED = False    # Web-Dashboard auf Port 80 (/, /data, /history) - aus seit 2026-12-10:
+                       # mit Web + MQTT blieb im Betrieb nur ~1 kB groesster Heap-Block
+                       # (log.csv), Absturz 09.12. ~23:23 vermutlich MemoryError
+MQTT_ENABLED = True    # Home-Assistant-Anbindung per MQTT (mqtt.py)
+
+# ── Webserver (nur bei WEB_ENABLED) ───────────────────────
+WEB_PORT = 80
+WEB_REFRESH_S = 5            # Auto-Reload der Messwerte im Browser
+WEB_CHART_REFRESH_S = 60     # Auto-Reload der Diagramme
+HISTORY_LEN = 180            # Verlaufspunkte (Sparklines); 180 x 60 s = 3 h
+HISTORY_INTERVAL_MS = 60000  # ein Verlaufspunkt pro Minute
 TREND_WINDOW_MS = 600000     # 10 min Fenster fuer "+x / 10 min"-Deltas
 TREND_SAMPLE_INTERVAL_MS = 30000  # Trend-Snapshot alle 30 s (20 Punkte / 10 min)
 
-# ── Webserver ─────────────────────────────────────────────
-WEB_PORT = 80
+# ── MQTT / Home Assistant (mqtt.py) ───────────────────────
+# Gleiche Werte wie beim BME690. Zugangsdaten (MQTT_USER, MQTT_PASSWORD)
+# stehen in secrets.py. Nachts (WLAN aus) wird nicht gesendet; die Luecke
+# bleibt bewusst offen, weil Home Assistant per MQTT keine rueckdatierten
+# Werte annimmt.
+MQTT_HOST = "192.168.178.25"       # Home Assistant / Mosquitto (IP statt .local)
+MQTT_PORT = 1883
+MQTT_NODE_ID = "pico_enviro"       # je Geraet eindeutig: Client-ID, Topics, unique_id
+MQTT_DEVICE_NAME = "pico_enviro"   # Geraetename in HA, Basis der Entitaets-IDs
+MQTT_DEVICE_MODEL = "Pico W + Enviro+ (BME688)"
+MQTT_DISCOVERY_PREFIX = "homeassistant"
+MQTT_PUBLISH_MS = 60_000           # Zustand alle 60 s (nicht jeden 3-s-Messtakt)
+MQTT_KEEPALIVE_S = 120             # Broker trennt nach 1,5 x = 180 s Stille
+MQTT_TIMEOUT_S = 2                 # Socket-Timeout fuer Verbinden und Senden
+MQTT_RETRY_MS = 15_000             # Wartezeit nach Fehlschlag, verdoppelt sich ...
+MQTT_RETRY_MAX_MS = 300_000        # ... bis zu dieser Grenze
 
 # WLAN-Verhalten (gleiche Werte wie beim BME690)
 WIFI_CHECK_MS = 1000       # Linkpruefung hoechstens so oft
@@ -222,8 +250,17 @@ WIFI_OFF_UNTIL = (6, 0)
 NTP_HOSTS = ("pool.ntp.org",)
 NTP_RESYNC_MS = 6 * 3600 * 1000             # Zeitabgleich alle 6 h
 NTP_RETRY_MS = 60 * 1000                    # nach Fehlschlag in 1 min erneut
-WEB_REFRESH_S = 5            # Auto-Reload der Messwerte im Browser
-WEB_CHART_REFRESH_S = 60     # Auto-Reload der Diagramme
+
+# ── Absturzschutz (main.py) ───────────────────────────────
+# Unbehandelter Fehler in der Hauptschleife: Fehlermeldung mit Datei/Zeile nach
+# CRASH_FILE anhaengen, dann nach CRASH_RESET_DELAY_MS neu starten. Nur wenn das
+# Programm schon CRASH_MIN_RUN_S lief - ein Fehler gleich beim Start (z. B. BME688
+# fehlt) endet dagegen im REPL statt in einer Neustartschleife.
+# "Stop" in Thonny (KeyboardInterrupt) loest keinen Neustart aus.
+CRASH_FILE = "crash.txt"
+CRASH_FILE_MAX_BYTES = 6000      # darueber wird die Datei neu begonnen
+CRASH_RESET_DELAY_MS = 5000
+CRASH_MIN_RUN_S = 120
 
 # ── Watchdog ──────────────────────────────────────────────
 # Rebootet den Pico automatisch, falls sich die Hauptschleife aufhaengt.
@@ -234,4 +271,4 @@ WEB_CHART_REFRESH_S = 60     # Auto-Reload der Diagramme
 # Erst scharf schalten (z.B. 8000), wenn das Geraet eigenstaendig laeuft.
 WDT_TIMEOUT_MS = 0
 
-# EOF 2026-11-15
+# EOF 2026-12-10
