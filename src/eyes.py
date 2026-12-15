@@ -42,6 +42,12 @@
 # "startle", "annoyed" und "pfiff" ueberschreiben die Stimmung der Luftqualitaet fuer
 # die Lider und den Blick; die Konturfarbe bleibt die der Luftqualitaet.
 #
+# Sensormessung hinter den Lidern (2026-12-15): bme.read() blockiert ~205 ms,
+# so lange steht das Bild. main.py misst im Augen-Modus deshalb bevorzugt,
+# solange das zuletzt gezeigte Bild beide Lider zu hat (hidden) - das Stocken
+# wirkt dann wie ein etwas laengerer Lidschlag. Kommt bis zur Faelligkeit kein
+# Blinzeln, holt request_blink() den naechsten Lidschlag vor.
+#
 # Bildrate: Der ST7789-Treiber kennt kein Teil-Update (partial_update() ist
 # dort leer), jedes Bild ist ein Vollbild mit ~45 ms. Deshalb ein Bild alle
 # EYES_FRAME_MS (80 ms = 12,5 Bilder/s); die Hauptschleife bleibt frei.
@@ -145,6 +151,8 @@ class Eyes:
         self._peek_eye = 0
         self._face = None                   # Brauen/Mund (face.py), optional
         self._minute = None                 # Minute des Tages (Ortszeit) oder None
+        self.hidden = False                 # letztes Bild: Lidschlag, beide Lider zu
+        self.dozing = False                 # Schlafmodus (Lider fast zu, kein Blinzeln)
         self.reset()
 
     def reset(self):
@@ -154,6 +162,13 @@ class Eyes:
         self._seq = None
         self._t_sac = time.ticks_add(now, 1500)
         self._t_blink = time.ticks_add(now, 2000)
+
+    def request_blink(self):
+        """Naechsten Lidschlag vorziehen (Sensormessung wartet darauf). Wirkt
+        nur, wenn gerade keiner laeuft; Schlaf, Schreck und Gaehnen/Kuss
+        blockieren das Blinzeln wie gewohnt."""
+        if self._seq is None:
+            self._t_blink = time.ticks_ms()
 
     def attach_face(self, face):
         self._face = face
@@ -287,6 +302,11 @@ class Eyes:
         """Ein Bild in den Framebuffer zeichnen. update() macht der Aufrufer.
         ear = Zustand der Geraeuschreaktion ("", "listen", "startle", "annoyed")."""
         openness = self._step(mood, sleeping, ear)
+        # Unter 0,05 ist vom Weiss nur noch ein Strich zu sehen. Im Schlaf
+        # atmen die Lider um 0,06 - das ist kein Lidschlag (sonst wuerde nachts
+        # alle 1,5 s gemessen), dafuer gilt dozing.
+        self.dozing = self._sleep > 0.5
+        self.hidden = not self.dozing and openness[0] < 0.05 and openness[1] < 0.05
         p = self._p
         g.set_pen(bg_pen)
         g.clear()
@@ -378,4 +398,4 @@ class Eyes:
             else:
                 last = None
 
-# EOF 2026-11-18
+# EOF 2026-12-15

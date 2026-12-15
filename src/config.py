@@ -180,6 +180,15 @@ LOG_MAX_BYTES = 24000        # darueber: log.csv -> log.csv.old (alte .old faell
 
 # ── Takt-Intervalle (nicht blockierend) ───────────────────
 SENSOR_INTERVAL_MS = 3000    # BME/LTR lesen (Paket 2: 3 s statt 1 s -> weniger Heizerwaerme)
+# Augen-Modus (2026-12-15): bme.read() blockiert ~205 ms (gemessen), das Bild
+# steht so lange. Gemessen wird deshalb bei geschlossenen Lidern: schon bis zu
+# EARLY vor der Faelligkeit, wenn gerade ein Lidschlag laeuft; sonst stoesst
+# die faellige Messung einen an und misst spaetestens nach WAIT trotzdem.
+# Simuliert: Abstand im Mittel 2,9-3,2 s statt 3,0 s (wichtig, denn die
+# Eigenerwaermung durch den Heizer steckt in TEMP_OFFSET), ~100 % der
+# Messungen hinter den Lidern, etwa ein Viertel mehr Lidschlaege.
+SENSOR_BLINK_EARLY_MS = 1000
+SENSOR_BLINK_WAIT_MS = 1500
 LOOP_SLEEP_MS = 10           # Bremse pro Schleifendurchlauf - fehlte bisher
 AUTO_OFF_IDLE_MS = 2 * 60 * 1000   # Augen-Bildschirmschoner nach 2 Min. ohne Tastendruck
 MIC_INTERVAL_MS = 500        # Pegel messen (laufend - Display UND Web zeigen ihn)
@@ -271,4 +280,4 @@ CRASH_MIN_RUN_S = 120
 # Erst scharf schalten (z.B. 8000), wenn das Geraet eigenstaendig laeuft.
 WDT_TIMEOUT_MS = 0
 
-# EOF 2026-12-10
+# EOF 2026-12-15

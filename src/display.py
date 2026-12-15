@@ -374,6 +374,20 @@ class Display:
         self._eyes.draw(self.gfx, self.BLACK, self.EYE_WHITE, pen, color_key, self._sleep, ear, fp)
         self.gfx.update()
 
+    def eyes_hidden(self):
+        """True, wenn im Augen-Modus das gezeigte Bild mitten im Lidschlag
+        beide Lider zu hat - dann faellt eine blockierende Sensormessung nicht auf."""
+        return self.eyes_mode and self._eyes.hidden
+
+    def eyes_dozing(self):
+        """True, wenn die Augen schlafen (Lider fast zu, kein Blinzeln)."""
+        return self.eyes_mode and self._eyes.dozing
+
+    def eyes_blink_soon(self):
+        """Sensormessung wartet: naechsten Lidschlag vorziehen."""
+        if self.eyes_mode:
+            self._eyes.request_blink()
+
     def wake_peek(self):
         """Geraeusch in der Nacht: ein Auge oeffnet kurz (nur im Schlafmodus)."""
         if self.eyes_mode:
@@ -552,4 +566,4 @@ class Display:
         ]
         self._kv_page("System", rows)
 
-# EOF 2026-11-15
+# EOF 2026-12-15

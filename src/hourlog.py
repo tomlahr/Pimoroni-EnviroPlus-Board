@@ -23,22 +23,30 @@
 #   zuhoer_s, genervt_s        Sekunden in diesen Zustaenden
 #   ram_min, block_min         kleinster freier RAM / groesster Block (kB)
 #   mic_ms                     laengste Mikrofonmessung
-#   loop_max, ruckler          laengster Schleifendurchlauf (ms), Anzahl > 250 ms
+#   sens_ms                    laengste Sensormessung BME688 + LTR-559 (ms, ~205)
+#   loop_max, ruckler          laengster Schleifendurchlauf (ms), Anzahl > 250 ms -
+#                              beides OHNE die Sensormessung (seit 2026-12-15;
+#                              vorher steckte sie in fast jedem 3-s-Durchlauf und
+#                              ruckler war ~ n, also wenig aussagekraeftig)
+#   lid_pct                    Augen-Modus: Anteil der Sensormessungen hinter
+#                              geschlossenen Lidern (Blinzeln/Schlaf), leer ohne
+#                              Augen-Modus; Rest = nach Wartezeit erzwungen
 #   augen_pct                  Anteil Augen-Modus (%)
 #   wlan                       WLAN am Zeilenende verbunden (1/0)
 #   pfiff, ton                 erkannte Pfiffe / Tonmessungen (reine Toene, z. B. Piepen)
 #   mqtt_ok, mqtt_err          gesendete MQTT-Zustaende / MQTT-Fehler (Verbinden,
 #                              Senden); leer, wenn MQTT aus ist
 #
-# Spalten geaendert (z. B. 2026-11-19: mqtt_ok/mqtt_err): Beim Start wird die
+# Spalten geaendert (z. B. 2026-11-19: mqtt_ok/mqtt_err, 2026-12-15: sens_ms,
+# lid_pct): Beim Start wird die
 # alte log.csv nach log.csv.old verschoben (eine vorhandene .old faellt weg).
 
 import os
 import time
 
 _HEADER = ("ab;n;temp;hum;hpa;lux;iaq;base_lo;base_hi;peak;knall;nacht;"
-           "zuhoer_s;genervt_s;ram_min;block_min;mic_ms;loop_max;ruckler;"
-           "augen_pct;wlan;pfiff;ton;mqtt_ok;mqtt_err\n")
+           "zuhoer_s;genervt_s;ram_min;block_min;mic_ms;sens_ms;loop_max;ruckler;"
+           "augen_pct;lid_pct;wlan;pfiff;ton;mqtt_ok;mqtt_err\n")
 _SLOW_MS = 250
 _START_WAIT_MS = 60000   # so lange auf die Uhrzeit fuer die Startzeile warten
 
@@ -56,6 +64,7 @@ class HourLog:
         self._t_start = time.ticks_ms()
         self._t_boot = self._t_start
         self._start = str(reset_cause)   # Startzeile folgt in tick(), sobald die Uhrzeit da ist
+        self._sens_pending = 0           # Sensorzeit im laufenden Durchlauf (ms)
         self.mqtt_stats = None           # main.py setzt mqtt.pop_stats, wenn MQTT laeuft
         self._clear()
         try:                                # Spalten geaendert: alte Datei nach .old, neu beginnen
@@ -76,6 +85,9 @@ class HourLog:
         self._slow = 0
         self._ms = 0
         self._eyes_ms = 0
+        self._sens_max = 0
+        self._sens_eyes = 0                 # Sensormessungen im Augen-Modus ...
+        self._sens_lid = 0                  # ... davon hinter geschlossenen Lidern
 
     # ── Datensammlung (billig, laeuft staendig) ───────────────
     def add_climate(self, temp, hum, hpa, lux, iaq):
@@ -91,10 +103,25 @@ class HourLog:
         if block is not None and (self._blk is None or block < self._blk):
             self._blk = block
 
+    def note_sensor(self, ms, eyes, hidden):
+        """Dauer einer Sensormessung; zieht note_loop() beim naechsten Aufruf
+        vom Schleifendurchlauf ab. hidden = Lider waren dabei zu."""
+        self._sens_pending = ms
+        if ms > self._sens_max:
+            self._sens_max = ms
+        if eyes:
+            self._sens_eyes += 1
+            if hidden:
+                self._sens_lid += 1
+
     def note_loop(self, lap_ms, eyes):
-        if lap_ms > self._loop_max:
-            self._loop_max = lap_ms
-        if lap_ms > _SLOW_MS:
+        # Die Sensormessung (~205 ms, blockiert) ist bekannt und steht in
+        # sens_ms - fuer loop_max/ruckler zaehlt nur der Rest des Durchlaufs.
+        net = lap_ms - self._sens_pending
+        self._sens_pending = 0
+        if net > self._loop_max:
+            self._loop_max = net
+        if net > _SLOW_MS:
             self._slow += 1
         if 0 <= lap_ms < 5000:              # NTP/WLAN-Verbindungsaufbau nicht mitzaehlen
             self._ms += lap_ms
@@ -128,6 +155,7 @@ class HourLog:
     def _write(self, ears, connected):
         kn, wk, ls, an, lo, hi, pk, mic, pf, tn = ears.pop_stats()
         pct = (100 * self._eyes_ms // self._ms) if self._ms else 0
+        lid = str(100 * self._sens_lid // self._sens_eyes) if self._sens_eyes else ""
         if self.mqtt_stats is not None:
             mq_ok, mq_err = self.mqtt_stats()
             mq_ok, mq_err = str(mq_ok), str(mq_err)
@@ -141,8 +169,8 @@ class HourLog:
             str(kn), str(wk), str(ls), str(an),
             _fmt(None if self._ram is None else self._ram / 1024, "{:.1f}"),
             _fmt(None if self._blk is None else self._blk / 1024, "{:.1f}"),
-            str(mic), str(self._loop_max), str(self._slow), str(pct),
-            "1" if connected else "0", str(pf), str(tn), mq_ok, mq_err)) + "\n"
+            str(mic), str(self._sens_max), str(self._loop_max), str(self._slow),
+            str(pct), lid, "1" if connected else "0", str(pf), str(tn), mq_ok, mq_err)) + "\n"
         self._clear()
         self._line(row)
 
@@ -171,4 +199,4 @@ class HourLog:
         except Exception as error:
             print("Log:", error)
 
-# EOF 2026-11-19
+# EOF 2026-12-15

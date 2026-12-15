@@ -24,6 +24,10 @@
 # Absturzschutz (2026-12-10): Ein unbehandelter Fehler beendete bisher still
 # das Programm (Absturz 09.12. ~23:23, Display stand, Taster tot). Jetzt landet
 # die Fehlermeldung in crash.txt und der Pico startet neu (siehe Dateiende).
+#
+# Sensormessung hinter den Lidern (2026-12-15): bme.read() blockiert ~205 ms
+# (Gas-Heizer 150 ms + Ueberabtastung) und liess die Augen alle 3 s kurz
+# stocken. Im Augen-Modus wartet die Messung jetzt auf einen Lidschlag.
 
 import gc
 import time
@@ -450,11 +454,27 @@ def main():
         if not scr.eyes_mode and time.ticks_diff(now, last_activity) >= config.AUTO_OFF_IDLE_MS:
             scr.enter_eyes()
 
-        if time.ticks_diff(now, last_sensor) >= config.SENSOR_INTERVAL_MS:
-            last_sensor = now
-            sample_sensors(now)
-            if scr.eyes_mode:
-                scr.eyes_light(lux)
+        # Sensormessung blockiert ~205 ms. Im Augen-Modus faellt sie in ein
+        # Bild mit geschlossenen Lidern (wirkt wie ein laengerer Lidschlag):
+        # ab SENSOR_BLINK_EARLY_MS vor der Faelligkeit, sobald ein Lidschlag
+        # laeuft; ab Faelligkeit wird einer angestossen; nach
+        # SENSOR_BLINK_WAIT_MS wird trotzdem gemessen (Schreck, Gaehnen ...).
+        late = time.ticks_diff(now, last_sensor) - config.SENSOR_INTERVAL_MS
+        # Im Schlaf sind die Lider ohnehin fast zu: puenktlich messen.
+        hidden = scr.eyes_hidden()
+        if late >= 0 or (hidden and late >= -config.SENSOR_BLINK_EARLY_MS):
+            dozing = scr.eyes_dozing()
+            if (not scr.eyes_mode or hidden or dozing
+                    or late >= config.SENSOR_BLINK_WAIT_MS):
+                last_sensor = now
+                t_sens = time.ticks_ms()
+                sample_sensors(now)
+                hlog.note_sensor(time.ticks_diff(time.ticks_ms(), t_sens),
+                                 scr.eyes_mode, hidden or dozing)
+                if scr.eyes_mode:
+                    scr.eyes_light(lux)
+            else:
+                scr.eyes_blink_soon()
 
         if time.ticks_diff(now, last_mic) >= (
                 config.MIC_EYES_INTERVAL_MS if scr.eyes_mode else config.MIC_INTERVAL_MS):
@@ -544,4 +564,4 @@ except Exception as error:              # KeyboardInterrupt (Thonny Stop) faellt
         machine.reset()
     print("Fehler kurz nach dem Start - kein automatischer Neustart")
 
-# EOF 2026-12-10
+# EOF 2026-12-15
