@@ -230,7 +230,7 @@ MQTT_HOST = "192.168.178.25"       # Home Assistant / Mosquitto (IP statt .local
 MQTT_PORT = 1883
 MQTT_NODE_ID = "pico_enviro"       # je Geraet eindeutig: Client-ID, Topics, unique_id
 MQTT_DEVICE_NAME = "pico_enviro"   # Geraetename in HA, Basis der Entitaets-IDs
-MQTT_DEVICE_MODEL = "Pico W + Enviro+ (BME688)"
+MQTT_DEVICE_MODEL = "Pico 2 W + Enviro+ (BME688)"
 MQTT_DISCOVERY_PREFIX = "homeassistant"
 MQTT_PUBLISH_MS = 60_000           # Zustand alle 60 s (nicht jeden 3-s-Messtakt)
 MQTT_KEEPALIVE_S = 120             # Broker trennt nach 1,5 x = 180 s Stille
@@ -241,6 +241,11 @@ MQTT_RETRY_MAX_MS = 300_000        # ... bis zu dieser Grenze
 # WLAN-Verhalten (gleiche Werte wie beim BME690)
 WIFI_CHECK_MS = 1000       # Linkpruefung hoechstens so oft
 WIFI_RETRY_MS = 15000      # ohne Verbindung: neuer Versuch nach dieser Zeit
+# Meldet der Funkchip "Netz nicht gefunden" (kommt vereinzelt vor, obwohl das
+# Netz stark da ist), nicht die vollen WIFI_RETRY_MS abwarten: hoechstens
+# WIFI_QUICK_RETRIES schnelle Versuche, danach wieder der normale Takt.
+WIFI_QUICK_MS = 3000
+WIFI_QUICK_RETRIES = 3
 WIFI_RESET_AFTER = 3       # nach so vielen Fehlversuchen Schnittstelle neu starten
 WIFI_DEAD_RESET_AFTER = 3  # Funkchip startet nicht (connect -> EPERM): so viele Fehler, dann Hardware-Reset
 WIFI_HARD_RESETS_MAX = 2   # hoechstens so viele Hardware-Resets in Folge (Schutz vor Neustartschleife)
@@ -280,4 +285,4 @@ CRASH_MIN_RUN_S = 120
 # Erst scharf schalten (z.B. 8000), wenn das Geraet eigenstaendig laeuft.
 WDT_TIMEOUT_MS = 0
 
-# EOF 2026-12-15
+# EOF 2026-12-24

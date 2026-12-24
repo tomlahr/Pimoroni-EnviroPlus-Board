@@ -72,6 +72,7 @@ class WiFi:
         self._t_connect = 0
         self._t_check = 0
         self._fails = 0
+        self._quick = 0         # schnelle Wiederholungen seit der letzten Verbindung
         self._country_reported = False
         self._dead = 0                  # Fehlschlaege wegen nicht gestartetem Funkchip
         self._hw_resets = _cnt_read()   # Hardware-Resets in Folge (ueber Neustart hinweg)
@@ -109,6 +110,14 @@ class WiFi:
             if st == code:
                 return short, text + " (" + str(st) + ")"
         return "S" + str(st), "Status " + str(st)
+
+    def _not_found(self):
+        """True, wenn der Funkchip den Versuch schon als "Netz nicht
+        gefunden" aufgegeben hat (er versucht es dann nicht von selbst neu)."""
+        try:
+            return self.wlan.status() == getattr(network, "STAT_NO_AP_FOUND", -2)
+        except Exception:
+            return False
 
     def _power_up(self):
         """Schnittstelle sauber aus- und wieder einschalten. Blockiert kurz
@@ -149,6 +158,7 @@ class WiFi:
         self.note = ""
         self._ip = None
         self._fails = 0
+        self._quick = 0
         self._dead = 0
         self._start_connect()
         print("WLAN: verbinde...")
@@ -188,6 +198,7 @@ class WiFi:
                 self.state = _CONNECTED
                 self._ip = self.wlan.ifconfig()[0]
                 self._fails = 0
+                self._quick = 0
                 self._dead = 0
                 if self._hw_resets:
                     self._hw_resets = 0
@@ -195,7 +206,15 @@ class WiFi:
                 self.note = ""
                 print("WLAN: verbunden, IP", self._ip)
                 return "up"
-            if time.ticks_diff(now, self._t_connect) > config.WIFI_RETRY_MS:
+            waited = time.ticks_diff(now, self._t_connect)
+            if (waited >= config.WIFI_QUICK_MS
+                    and self._quick < config.WIFI_QUICK_RETRIES
+                    and self._not_found()):
+                self._quick += 1
+                print("WLAN: Netz nicht gefunden, schneller Neuversuch", self._quick)
+                self._start_connect()
+                return None
+            if waited > config.WIFI_RETRY_MS:
                 self._fails += 1
                 short, text = self._status_text()
                 self.note = short
@@ -246,4 +265,4 @@ class WiFi:
     def ssid(self):
         return secrets.WIFI_SSID if self.enabled else None
 
-# EOF 2026-11-19
+# EOF 2026-12-24

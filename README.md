@@ -1,6 +1,6 @@
 # PicoEnviro+ – Indoor Environment Monitor
 
-Indoor environment monitor built on a **Raspberry Pi Pico W** and the **Pimoroni Pico Enviro+ Pack**, written in MicroPython.
+Indoor environment monitor built on a **Raspberry Pi Pico 2 W** and the **Pimoroni Pico Enviro+ Pack**, written in MicroPython.
 
 It measures temperature, humidity, air pressure, gas resistance, light and sound level, shows the values on the pack's LCD and reports them to Home Assistant via MQTT (auto-discovery). A small web dashboard is still available as an option.
 
@@ -43,7 +43,7 @@ It measures temperature, humidity, air pressure, gas resistance, light and sound
 
 | Part | Details |
 |---|---|
-| Raspberry Pi Pico W | RP2040 with Wi-Fi |
+| Raspberry Pi Pico 2 W | RP2350 with Wi-Fi (the project ran on a Pico W / RP2040 until December 2026; memory is tight there) |
 | Pimoroni Pico Enviro+ Pack | LCD, BME688, LTR-559 light sensor, MEMS microphone, RGB LED, four buttons – [product page](https://shop.pimoroni.com/products/pico-enviro-pack?variant=40045073662035) |
 
 The Pico plugs directly into the Enviro+ Pack, no wiring needed. Pin assignments confirmed via REPL:
@@ -61,8 +61,8 @@ All pin assignments live in [`src/config.py`](src/config.py).
 
 ## Installation
 
-1. Flash [Pimoroni MicroPython](https://github.com/pimoroni/pimoroni-pico) for the Pico W (tested with v1.29.0-2). It provides `picographics`, `pimoroni`, `pimoroni_i2c`, `breakout_bme68x` and `breakout_ltr559`; these libraries are not part of this repository.
-2. Copy everything from the [`src`](src) folder to the root of the Pico (e.g. with Thonny), no subfolders.
+1. Flash [Pimoroni MicroPython](https://github.com/pimoroni/pimoroni-pico) for the Pico 2 W (`pico2_w-…uf2`, tested with v1.29.0-2; v1.29.0-1 does not work on the Pico 2 W). It provides `picographics`, `pimoroni`, `pimoroni_i2c`, `breakout_bme68x` and `breakout_ltr559`; these libraries are not part of this repository.
+2. Copy everything from the [`src`](src) folder to the root of the Pico (e.g. with Thonny), including the folder `lib`.
 3. On the Pico, rename `secrets_example.py` to `secrets.py` and enter your Wi-Fi and MQTT credentials:
 
    ```python
@@ -112,7 +112,7 @@ Findings from comparison measurements:
 
 ## Home Assistant (MQTT)
 
-The station uses [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery): no YAML in Home Assistant is needed. Requirements: the Mosquitto broker add-on and the MQTT integration in Home Assistant, and a Home Assistant user for the Pico (`MQTT_USER` / `MQTT_PASSWORD` in `secrets.py`). `umqtt.simple` is part of the Pimoroni firmware.
+The station uses [MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery): no YAML in Home Assistant is needed. Requirements: the Mosquitto broker add-on and the MQTT integration in Home Assistant, and a Home Assistant user for the Pico (`MQTT_USER` / `MQTT_PASSWORD` in `secrets.py`). `umqtt.simple` (from [micropython-lib](https://github.com/micropython/micropython-lib), MIT licence) is included in `src/lib`, because the Pimoroni firmware for the Pico 2 W does not contain it.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -135,7 +135,7 @@ An unhandled error in the main loop is appended to `crash.txt` on the Pico (time
 
 The watchdog additionally reboots the Pico if the main loop hangs without an error. It is disabled by default (`WDT_TIMEOUT_MS = 0`).
 
-**Keep it disabled while developing with Thonny.** Once started, the watchdog cannot be switched off; stopping the program in Thonny stops feeding it, the Pico resets and Thonny loses the connection. Enable it (e.g. `8000`, maximum 8388 ms on the RP2040) only when the device runs on its own.
+**Keep it disabled while developing with Thonny.** Once started, the watchdog cannot be switched off; stopping the program in Thonny stops feeding it, the Pico resets and Thonny loses the connection. Enable it (e.g. `8000`, maximum 8388 ms on the RP2040, longer on the RP2350) only when the device runs on its own.
 
 ## Files
 

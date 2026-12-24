@@ -85,8 +85,13 @@ class EdgeButton:
     def pressed(self):
         now = time.ticks_ms()
         raw = self.btn.is_pressed
+        # Gesperrt nur, solange der letzte Wechsel 0..debounce_ms her ist.
+        # ticks_diff() ist nur bis ~149 h eindeutig und wird danach negativ:
+        # negativ heisst hier "sehr lange her", der Druck zaehlt also. (Bis
+        # 2026-12-24 stand hier "> debounce_ms" - nach 6,2 Tagen ohne
+        # Tastendruck reagierte die Taste dadurch 6,2 Tage lang nicht.)
         if raw != self._was_pressed and \
-           time.ticks_diff(now, self._last_change) > self.debounce_ms:
+           not 0 <= time.ticks_diff(now, self._last_change) <= self.debounce_ms:
             self._last_change = now
             self._was_pressed = raw
             return raw  # True nur bei steigender Flanke (Tastendruck)
@@ -564,4 +569,4 @@ except Exception as error:              # KeyboardInterrupt (Thonny Stop) faellt
         machine.reset()
     print("Fehler kurz nach dem Start - kein automatischer Neustart")
 
-# EOF 2026-12-15
+# EOF 2026-12-24

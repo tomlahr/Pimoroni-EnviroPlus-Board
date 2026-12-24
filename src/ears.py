@@ -139,6 +139,18 @@ class Ears:
         if self.base_hi is None or base > self.base_hi:
             self.base_hi = base
 
+        # Abgelaufene Fristen auf "jetzt" nachziehen: ticks_diff() ist nur bis
+        # ~149 h eindeutig. Ohne Pfiff/Knall in 6,2 Tagen (Urlaub) gaelte eine
+        # alte Frist sonst wieder als laufend - z. B. tagelang Herzaugen.
+        if time.ticks_diff(self._lock, now) < 0:
+            self._lock = now
+        if time.ticks_diff(self._startle_until, now) < 0:
+            self._startle_until = now
+        if time.ticks_diff(self._pfiff_until, now) < 0:
+            self._pfiff_until = now
+        if time.ticks_diff(self._pfiff_lock, now) < 0:
+            self._pfiff_lock = now
+
         locked = time.ticks_diff(self._lock, now) > 0
 
         tonal = hz > 0 and delta >= self._tone_db        # reiner Ton, deutlich ueber dem Grund
@@ -218,4 +230,4 @@ class Ears:
             self.state = "listen"
             self.listen_ms += dt
 
-# EOF 2026-11-15
+# EOF 2026-12-24
